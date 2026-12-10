@@ -48,7 +48,7 @@ defmodule PiFi.MixProject do
     [
       aliases: aliases(),
       app: @app,
-      archives: [nerves_bootstrap: "~> 1.17"],
+      archives: archives(Mix.target()),
       # **The only native code this project builds is the ALAC decoder.** Bundlex
       # already cross-compiles the Membrane NIFs for this target, so it is the
       # toolchain the project has rather than a new one. See `bundlex.exs`.
@@ -65,6 +65,10 @@ defmodule PiFi.MixProject do
       usage_rules: usage_rules()
     ]
   end
+
+  # Renovate regenerates `mix.lock` on the host target without the archive.
+  defp archives(:host), do: []
+  defp archives(_target), do: [nerves_bootstrap: "~> 1.17"]
 
   defp elixirc_options(:host) do
     [
