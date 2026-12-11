@@ -29,8 +29,8 @@ defmodule PiFi.Playback.Item.RemoveCache do
     that uses one cover for 200 episodes names one address, so the list is of the
     pictures and not of the rows.
 
-  The thumbnail of a picture is a variant of it, and a variant goes with its entry.
-  See `PiFi.Cache.Entry.Changes.PurgeVariants`.
+  The thumbnail of a picture is a variant of it, and `purge_blob` removes it with
+  the picture.
   """
 
   use Ash.Resource.Actions.Implementation

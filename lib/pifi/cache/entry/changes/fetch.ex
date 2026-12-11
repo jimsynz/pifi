@@ -57,8 +57,8 @@ defmodule PiFi.Cache.Entry.Changes.Fetch do
   defp content_type(changeset, nil), do: changeset
 
   defp content_type(changeset, type) do
-    case Ash.Changeset.get_attribute(changeset, :content_type) do
-      nil -> Ash.Changeset.force_change_attribute(changeset, :content_type, type)
+    case Ash.Changeset.get_argument(changeset, :content_type) do
+      nil -> Ash.Changeset.set_argument(changeset, :content_type, type)
       _named -> changeset
     end
   end

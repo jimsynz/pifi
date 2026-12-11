@@ -4,7 +4,13 @@ defmodule PiFi.Cache.Entry do
 
   `AshStorage.BlobResource` gives the `key`, the `filename`, the `content_type`, the
   `byte_size`, the `checksum` and the `metadata`, and it adds the `purge_blob`
-  action that removes the file and the row together.
+  action that removes the file and the row together. `purge_blob` removes the
+  variants of an entry first, because each one names its source in a foreign key.
+
+  **Most of those fields aren't writable by an action.** `AshStorage` makes everything
+  but `filename` and `metadata` private or read-only, so an `accept` that names one of
+  them doesn't compile. The `put` actions take `content_type` and the variant fields
+  as arguments, and `PiFi.Cache.Entry.Changes.Write` sets them.
 
   This resource adds three things of its own.
 
@@ -40,7 +46,7 @@ defmodule PiFi.Cache.Entry do
     # `default` of an attribute is a value that Ash writes and not one that the table
     # writes. A column that arrives after the table therefore needs this, or the
     # migration stops the boot of every device that already has a database.
-    migration_defaults weight: "0"
+    migration_defaults weight: "0", state: "\"stored\""
 
     # **Every request for a thumbnail reads the variants of one entry.**
     # `PiFi.Artwork.serve_thumbnail/1` loads `variants`, which reads
@@ -70,15 +76,6 @@ defmodule PiFi.Cache.Entry do
 
   actions do
     default_accept []
-
-    read :list do
-      description """
-      Every entry, with no page.
-
-      `AshStorage.BlobResource` adds the `:read` of this resource, and that one requires
-      keyset pagination, so a caller that wants the whole cache reads this.
-      """
-    end
 
     read :by_key do
       description "Read one entry of one namespace."
@@ -160,23 +157,17 @@ defmodule PiFi.Cache.Entry do
       upsert? true
       upsert_identity :namespace_entry_key
 
-      accept [
-        :namespace,
-        :entry_key,
-        :content_type,
-        :filename,
-        :keep?,
-        :weight,
-        :metadata,
-        :variant_of_blob_id,
-        :variant_name,
-        :variant_digest
-      ]
+      accept [:namespace, :entry_key, :filename, :keep?, :weight, :metadata]
 
       argument :bytes, :string do
         description "The bytes of the file. This never reaches the database."
         allow_nil? false
       end
+
+      argument :content_type, :string, allow_nil?: true
+      argument :variant_of_blob_id, :uuid, allow_nil?: true
+      argument :variant_name, :string, allow_nil?: true
+      argument :variant_digest, :string, allow_nil?: true
 
       change PiFi.Cache.Entry.Changes.Write
     end
@@ -197,7 +188,9 @@ defmodule PiFi.Cache.Entry do
       upsert? true
       upsert_identity :namespace_entry_key
 
-      accept [:namespace, :entry_key, :content_type, :filename, :keep?, :weight]
+      accept [:namespace, :entry_key, :filename, :keep?, :weight]
+
+      argument :content_type, :string, allow_nil?: true
 
       argument :path, :string do
         description "The file to move. It is the whole thing, and it is not in the cache."
@@ -223,7 +216,12 @@ defmodule PiFi.Cache.Entry do
       upsert? true
       upsert_identity :namespace_entry_key
 
-      accept [:namespace, :entry_key, :content_type, :filename, :keep?, :weight]
+      accept [:namespace, :entry_key, :filename, :keep?, :weight]
+
+      argument :content_type, :string do
+        description "The type of the body. The header of the answer fills it when it's absent."
+        allow_nil? true
+      end
 
       argument :url, :string do
         description "The address to read."
@@ -317,13 +315,6 @@ defmodule PiFi.Cache.Entry do
     # firmware owns, so `PiFi.Artwork` reads the one topic and decides which of its
     # own entries arrived. See `PiFi.Artwork.subscribe/0`.
     publish_all :create, ["ready", :namespace]
-  end
-
-  # A variant names its source, and the database enforces a foreign key on that column,
-  # so the variants of an entry must go before the entry does. This covers every
-  # destroy of this resource, whichever caller starts it.
-  changes do
-    change PiFi.Cache.Entry.Changes.PurgeVariants, on: [:destroy]
   end
 
   attributes do

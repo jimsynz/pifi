@@ -58,6 +58,7 @@ defmodule PiFi.Cache.Entry.Changes.Write do
     # from the context. The two shapes are not the same, so each one gets its own.
     |> Ash.Changeset.force_change_attribute(:service_opts, %{root: Cache.directory()})
     |> filename(entry_key)
+    |> copy_arguments()
   end
 
   # A namespace or a key that is absent fails the validation of the attribute, and
@@ -71,6 +72,21 @@ defmodule PiFi.Cache.Entry.Changes.Write do
       nil -> Ash.Changeset.force_change_attribute(changeset, :filename, entry_key)
       _name -> changeset
     end
+  end
+
+  # `AshStorage` makes these fields read-only to an action, so a caller names them as
+  # arguments. An action that has no such argument skips it.
+  defp copy_arguments(changeset) do
+    [:content_type, :variant_of_blob_id, :variant_name, :variant_digest]
+    |> Enum.reduce(changeset, fn name, changeset ->
+      case Ash.Changeset.fetch_argument(changeset, name) do
+        {:ok, value} when not is_nil(value) ->
+          Ash.Changeset.force_change_attribute(changeset, name, value)
+
+        _absent ->
+          changeset
+      end
+    end)
   end
 
   defp upload(changeset) do
