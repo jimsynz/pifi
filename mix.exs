@@ -111,7 +111,7 @@ defmodule PiFi.MixProject do
       {:ash_sqlite, "~> 0.2"},
       {:ash_storage,
        github: "ash-project/ash_storage",
-       ref: "ed3baf715f9320fb607b736f6f6b35ee63675f8c",
+       ref: "6c1bbf038e18114ff4efe1b54dfcaa473cdc225c",
        override: true},
       {:ash_state_machine, "~> 0.3"},
       {:bandit, "~> 1.5"},
