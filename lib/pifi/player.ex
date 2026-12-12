@@ -151,7 +151,8 @@ defmodule PiFi.Player do
             standby?: boolean(),
             prefetched?: boolean(),
             crossfade_ms: non_neg_integer(),
-            asked_fade?: boolean()
+            asked_fade?: boolean(),
+            announced: [PiFi.Event.t()]
           }
 
     defstruct source: nil,
@@ -174,7 +175,8 @@ defmodule PiFi.Player do
               standby?: false,
               prefetched?: false,
               crossfade_ms: 0,
-              asked_fade?: false
+              asked_fade?: false,
+              announced: []
   end
 
   @doc false
@@ -447,29 +449,36 @@ defmodule PiFi.Player do
   # **One place writes the mirror, and every callback goes through it.** A clause that
   # returned its state straight to `GenServer` would leave the table holding the state
   # before it, and nothing in the compiler would say so. See `status/0`.
-  defp published({:reply, answer, %State{} = state}) do
+  defp published({:reply, answer, %State{} = state}), do: {:reply, answer, committed(state)}
+
+  defp published({:reply, answer, %State{} = state, continue}),
+    do: {:reply, answer, committed(state), continue}
+
+  defp published({:noreply, %State{} = state}), do: {:noreply, committed(state)}
+
+  defp published({:noreply, %State{} = state, continue}),
+    do: {:noreply, committed(state), continue}
+
+  # **The events go out after the table is written, and never before.** A reader that
+  # hears an event reads `status/0` for the rest of the picture, and
+  # `PiFiWeb.Shell` composes the title of every page that way. An event published in
+  # the middle of a callback reached a LiveView that read the table before the callback
+  # returned, so a page that heard `Started` drew a device that was not playing, and CI
+  # caught the title without "Playing" in it. `announce/2` is the only way a callback
+  # says something on `:player`, so the order can't be got wrong at one site.
+  defp committed(%State{announced: announced} = state) do
+    state = %State{state | announced: []}
     mirror(state)
 
-    {:reply, answer, state}
+    announced
+    |> Enum.reverse()
+    |> Enum.each(&Event.publish(:player, &1))
+
+    state
   end
 
-  defp published({:reply, answer, %State{} = state, continue}) do
-    mirror(state)
-
-    {:reply, answer, state, continue}
-  end
-
-  defp published({:noreply, %State{} = state}) do
-    mirror(state)
-
-    {:noreply, state}
-  end
-
-  defp published({:noreply, %State{} = state, continue}) do
-    mirror(state)
-
-    {:noreply, state, continue}
-  end
+  defp announce(%State{announced: announced} = state, event),
+    do: %State{state | announced: [event | announced]}
 
   # **The struct goes in the table and not the description of it.** `position_ms` is
   # counted from `started_at` against the clock, so a description written here would
@@ -577,9 +586,7 @@ defmodule PiFi.Player do
     if Pipeline.decoder_holds_stream?(state.playable) do
       {:noreply, restarted(state, ms)}
     else
-      ask_skip(state, ms)
-
-      {:noreply, state}
+      {:noreply, ask_skip(state, ms)}
     end
   end
 
@@ -640,15 +647,12 @@ defmodule PiFi.Player do
     position = position_ms(state)
     store_position(state, position)
     silence(state)
-    Event.publish(:player, %Events.Paused{position_ms: position})
 
     {:reply, :ok,
-     handing_over(%State{
-       state
-       | paused?: true,
-         stream_title: nil,
-         offset_ms: position
-     }), {:continue, {:terminate, state.pipeline, state.monitor}}}
+     %State{state | paused?: true, stream_title: nil, offset_ms: position}
+     |> handing_over()
+     |> announce(%Events.Paused{position_ms: position}),
+     {:continue, {:terminate, state.pipeline, state.monitor}}}
   end
 
   defp answered({:pause, false}, _from, %State{item: nil} = state) do
@@ -697,15 +701,12 @@ defmodule PiFi.Player do
     store_position(state, position)
     silence(state)
     Settings.put(@standby_key, "true")
-    Event.publish(:player, %Events.Standby{entered?: true})
 
     {:reply, :ok,
-     handing_over(%State{
-       state
-       | standby?: true,
-         stream_title: nil,
-         offset_ms: position
-     }), {:continue, {:terminate, state.pipeline, state.monitor}}}
+     %State{state | standby?: true, stream_title: nil, offset_ms: position}
+     |> handing_over()
+     |> announce(%Events.Standby{entered?: true}),
+     {:continue, {:terminate, state.pipeline, state.monitor}}}
   end
 
   defp answered({:standby, false}, _from, %State{source: nil} = state) do
@@ -776,12 +777,11 @@ defmodule PiFi.Player do
         artwork_path: Map.get(fields, :artwork_path, state.artwork_path)
     }
 
-    Event.publish(:player, %Events.MetadataChanged{
-      title: state.stream_title,
-      artwork_path: state.artwork_path
-    })
-
-    {:noreply, state}
+    {:noreply,
+     announce(state, %Events.MetadataChanged{
+       title: state.stream_title,
+       artwork_path: state.artwork_path
+     })}
   end
 
   defp noted(:outputs_changed, %State{} = state) do
@@ -833,21 +833,25 @@ defmodule PiFi.Player do
     position = position_ms(state)
     store_position(state, position)
     silence(state)
-    Event.publish(:player, %Events.Paused{position_ms: position})
 
     # **The failure budget belongs to the stream and not to the headset.** A sink whose
     # device vanished crashes, and the restarts that follow spend every attempt before
     # anything can be done about it — a board came back to `The stream failed 5 times.
     # Giving up.` and would not play again. This is a deliberate stop, so the count goes
     # back and the restart that is already on its way is taken out of the mailbox.
-    {%State{
-       cancel_restart(state)
-       | paused?: true,
-         output_lost?: true,
-         restarts: 0,
-         stream_title: nil,
-         offset_ms: position
-     }, {:terminate, state.pipeline, state.monitor}}
+    paused =
+      %State{
+        cancel_restart(state)
+        | paused?: true,
+          output_lost?: true,
+          restarts: 0,
+          stream_title: nil,
+          offset_ms: position
+      }
+      |> handing_over()
+      |> announce(%Events.Paused{position_ms: position})
+
+    {paused, {:terminate, state.pipeline, state.monitor}}
   end
 
   defp heard(:progress, %State{pipeline: nil} = state), do: {:noreply, state}
@@ -855,13 +859,16 @@ defmodule PiFi.Player do
   defp heard(:progress, %State{started_at: nil} = state), do: {:noreply, state}
 
   defp heard(:progress, %State{} = state) do
-    Event.publish(:player, %Events.Progress{
-      position_ms: position_ms(state),
-      duration_ms: state.item && state.item.duration_ms
-    })
-
     schedule_progress()
-    {:noreply, state |> prefetch() |> crossfade()}
+
+    {:noreply,
+     state
+     |> announce(%Events.Progress{
+       position_ms: position_ms(state),
+       duration_ms: state.item && state.item.duration_ms
+     })
+     |> prefetch()
+     |> crossfade()}
   end
 
   defp heard({:pipeline_playing, pipeline}, %State{pipeline: pipeline} = state) do
@@ -872,14 +879,6 @@ defmodule PiFi.Player do
     # first would draw the row that was there before this track.
     remember(state.item)
 
-    Event.publish(:player, %Events.Started{
-      source: state.source,
-      track: state.item,
-      artwork_path: artwork_path,
-      live?: live?(state),
-      position_ms: position_ms(state)
-    })
-
     schedule_progress()
 
     # The count of tries resets here and not where the pipeline starts. Building a
@@ -888,12 +887,21 @@ defmodule PiFi.Player do
     sounded(state)
 
     {:noreply,
-     %State{
-       state
-       | started_at: System.monotonic_time(:millisecond),
-         restarts: 0,
-         artwork_path: artwork_path
-     }}
+     announce(
+       %State{
+         state
+         | started_at: System.monotonic_time(:millisecond),
+           restarts: 0,
+           artwork_path: artwork_path
+       },
+       %Events.Started{
+         source: state.source,
+         track: state.item,
+         artwork_path: artwork_path,
+         live?: live?(state),
+         position_ms: position_ms(state)
+       }
+     )}
   end
 
   # `PiFi.Player.FileSource` reports the byte that it has read. The player keeps
@@ -915,20 +923,19 @@ defmodule PiFi.Player do
         position_bytes: place.byte
     }
 
-    Event.publish(:player, %Events.Progress{
-      position_ms: position_ms(state),
-      duration_ms: state.item && state.item.duration_ms
-    })
-
-    {:noreply, state}
+    {:noreply,
+     announce(state, %Events.Progress{
+       position_ms: position_ms(state),
+       duration_ms: state.item && state.item.duration_ms
+     })}
   end
 
   defp heard({:pipeline_metadata, pipeline, title}, %State{pipeline: pipeline} = state) do
     # The title stays here as well, because a page that opens in the middle of a
     # track needs it. The next block comes about one second later, and a person
     # should not wait for it.
-    Event.publish(:player, %Events.MetadataChanged{title: title})
-    {:noreply, %State{state | stream_title: title}}
+    {:noreply,
+     announce(%State{state | stream_title: title}, %Events.MetadataChanged{title: title})}
   end
 
   defp heard({:pipeline_finished, pipeline}, %State{pipeline: pipeline} = state) do
@@ -1188,8 +1195,7 @@ defmodule PiFi.Player do
 
   defp waking(%State{} = state) do
     Settings.put(@standby_key, "false")
-    Event.publish(:player, %Events.Standby{entered?: false})
-    %State{state | standby?: false}
+    announce(%State{state | standby?: false}, %Events.Standby{entered?: false})
   end
 
   # A skip needs four things: a source that offers one, a track with an end, a file to
@@ -1225,35 +1231,34 @@ defmodule PiFi.Player do
     with {:ok, sink} <- sink(state),
          state = stop_pipeline(state),
          {:ok, pipeline} <- start_pipeline(playable, sink, state) do
-      Event.publish(:player, %Events.Buffering{percent: 0})
-
-      %State{
-        state
-        | playable: playable,
-          pipeline: pipeline,
-          monitor: Process.monitor(pipeline),
-          started_at: nil,
-          asked_at: System.monotonic_time(),
-          offset_ms: playable.position_ms
-      }
+      announce(
+        %State{
+          state
+          | playable: playable,
+            pipeline: pipeline,
+            monitor: Process.monitor(pipeline),
+            started_at: nil,
+            asked_at: System.monotonic_time(),
+            offset_ms: playable.position_ms
+        },
+        %Events.Buffering{percent: 0}
+      )
     else
       {:error, reason} ->
         Logger.warning("A skip could not start the pipeline again: #{inspect(reason)}")
-        Event.publish(:player, %Events.Failed{reason: reason})
 
-        state
+        announce(state, %Events.Failed{reason: reason})
     end
   end
 
-  defp ask_skip(%State{pipeline: pipeline}, ms) do
+  defp ask_skip(%State{pipeline: pipeline} = state, ms) do
     Membrane.Pipeline.call(pipeline, {:skip, ms}, @skip_timeout)
-    :ok
+    state
   catch
     :exit, _reason ->
       Logger.warning("The pipeline did not answer a skip.")
-      Event.publish(:player, %Events.Failed{reason: :not_playing})
 
-      :ok
+      announce(state, %Events.Failed{reason: :not_playing})
   end
 
   defp chosen_device do
@@ -1276,11 +1281,7 @@ defmodule PiFi.Player do
 
   # Says that the device is working, before it starts the work. See
   # `handle_call({:play, _}, _, _)`.
-  defp buffering(%State{} = state) do
-    Event.publish(:player, %Events.Buffering{percent: 0})
-
-    state
-  end
+  defp buffering(%State{} = state), do: announce(state, %Events.Buffering{percent: 0})
 
   # The queue decides the order, so the row after this one is the row that plays next.
   # An empty queue, and either end of it, both mean the same thing to a person: there
@@ -1369,22 +1370,24 @@ defmodule PiFi.Player do
     release_file(state)
     silence(state)
     track_stopped(state, :requested)
-    Event.publish(:player, %Events.Stopped{reason: :requested})
 
-    %State{
-      state
-      | source: nil,
-        item: nil,
-        playable: nil,
-        stream_title: nil,
-        artwork_path: nil,
-        offset_ms: 0,
-        position_bytes: nil,
-        paused?: false,
-        # A person who stopped has no output to come back to. Without this a headset
-        # reconnecting would play again something they had already stopped.
-        output_lost?: false
-    }
+    announce(
+      %State{
+        state
+        | source: nil,
+          item: nil,
+          playable: nil,
+          stream_title: nil,
+          artwork_path: nil,
+          offset_ms: 0,
+          position_bytes: nil,
+          paused?: false,
+          # A person who stopped has no output to come back to. Without this a headset
+          # reconnecting would play again something they had already stopped.
+          output_lost?: false
+      },
+      %Events.Stopped{reason: :requested}
+    )
   end
 
   # **The player names the track as soon as it takes it, and not when the work ends.**
@@ -1523,32 +1526,38 @@ defmodule PiFi.Player do
   end
 
   defp paused_for_output(%State{} = state) do
-    Event.publish(:player, %Events.Paused{position_ms: position_ms(state)})
-
-    %State{
-      cancel_restart(state)
-      | paused?: true,
-        output_lost?: true,
-        restarts: 0,
-        stream_title: nil
-    }
+    announce(
+      %State{
+        cancel_restart(state)
+        | paused?: true,
+          output_lost?: true,
+          restarts: 0,
+          stream_title: nil
+      },
+      %Events.Paused{position_ms: position_ms(state)}
+    )
   end
 
   defp try_again(%State{restarts: restarts} = state) when restarts >= @max_restarts do
     Logger.error("The stream failed #{restarts} times. Giving up.")
-    Event.publish(:player, %Events.Failed{reason: :too_many_restarts})
-    %State{stop_pipeline(state) | restarts: 0, source: nil, item: nil}
+
+    announce(
+      %State{stop_pipeline(state) | restarts: 0, source: nil, item: nil},
+      %Events.Failed{reason: :too_many_restarts}
+    )
   end
 
   defp try_again(%State{} = state) do
     state = stop_pipeline(state)
-    Event.publish(:player, %Events.Buffering{percent: 0})
 
-    %State{
-      state
-      | restarts: state.restarts + 1,
-        restart_timer: Process.send_after(self(), :restart, @restart_delay)
-    }
+    announce(
+      %State{
+        state
+        | restarts: state.restarts + 1,
+          restart_timer: Process.send_after(self(), :restart, @restart_delay)
+      },
+      %Events.Buffering{percent: 0}
+    )
   end
 
   # **A pending restart belongs to the stream that failed.** Anything that a person
@@ -1594,8 +1603,7 @@ defmodule PiFi.Player do
 
   defp fail(reason, %State{} = state) do
     Logger.error("The player could not start: #{inspect(reason)}")
-    Event.publish(:player, %Events.Failed{reason: reason})
-    {:error, reason, %State{state | pipeline: nil}}
+    {:error, reason, announce(%State{state | pipeline: nil}, %Events.Failed{reason: reason})}
   end
 
   # A resume asks the server for the bytes from a point, so the audio that arrives
@@ -1663,25 +1671,23 @@ defmodule PiFi.Player do
       }
 
     case advanced(ended) do
-      {:ok, state} ->
-        state
-
-      :none ->
-        Event.publish(:player, %Events.Stopped{reason: :finished})
-
-        ended
+      {:ok, state} -> state
+      {:error, _reason, failed} -> announce(failed, %Events.Stopped{reason: :finished})
+      :none -> announce(ended, %Events.Stopped{reason: :finished})
     end
   end
 
   # The end of one track is the start of the next one. A queue with no more
   # leaves the device with the track that ended still selected, so a person reads what
   # they heard last and a play control starts it again.
+  #
+  # A next track that fails to start comes back with its state, because `fail/2`
+  # announced `Failed` on it and a dropped state would drop the event too.
   defp advanced(%State{} = state) do
     with {:ok, item} <- ran_out(),
          {:ok, source} <- Source.from_slug(item.source),
-         true <- Source.enabled?(source),
-         {:ok, state} <- start(source, item, state) do
-      {:ok, state}
+         true <- Source.enabled?(source) do
+      start(source, item, state)
     else
       _other -> :none
     end

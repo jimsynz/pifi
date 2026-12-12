@@ -200,6 +200,32 @@ defmodule PiFi.PlayerControlsTest do
       assert table_position <= player_position
     end
 
+    # A page reads the table when it hears an event, so the table must already say what
+    # the event means. `Started` went out before the player wrote that the track plays,
+    # and a page that read the table at once drew a title without "Playing" in it.
+    #
+    # The player usually writes the table before a reader gets to it, so the race only
+    # showed on a loaded CI runner. The handler below holds the player inside the callback
+    # that starts the sound, which is where the event used to go out early.
+    test "the table says a track plays by the time `Started` arrives" do
+      handler = "slow-sound-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:pifi, :player, :sound],
+        fn _event, _measurements, _metadata, _config -> Process.sleep(200) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      episodes = Episodes.episodes()
+      assert {:ok, :ok} = Playback.play(Enum.map(episodes, & &1.id), %{playing_index: 0})
+      assert_receive %Events.Started{}, 2000
+
+      assert %{playing?: true, item: %{title: "Episode 1"}} = Playback.state!()
+    end
+
     test "a stop reaches the table" do
       playing(1)
       assert :ok = Player.stop()
