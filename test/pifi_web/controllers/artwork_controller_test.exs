@@ -113,8 +113,9 @@ defmodule PiFiWeb.ArtworkControllerTest do
 
     test "a name that points outside the cache reaches no file", %{conn: conn} do
       # The router gives one path piece, so a name with a slash cannot match this
-      # route at all. A name of dots still gives 404.
-      conn = get(conn, ~p"/artwork/#{".."}")
+      # route at all. A name of dots still gives 404. `~p` refuses to build a dot
+      # segment, but a browser or script can still send one.
+      conn = get(conn, "/artwork/..")
 
       assert response(conn, 404)
     end
