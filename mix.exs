@@ -96,7 +96,7 @@ defmodule PiFi.MixProject do
 
   defp deps do
     [
-      {:nbpr, "~> 0.7"},
+      {:nbpr, "~> 0.8"},
       {:nbpr_flac, "~> 1.5", targets: @all_targets},
       {:nbpr_vorbis_tools, "~> 1.4", targets: @all_targets},
       {:nbpr_libvips, "~> 8.18", targets: @all_targets},
