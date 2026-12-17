@@ -10,6 +10,9 @@ config :pifi, PiFi.Repo,
   pool_size: 10,
   default_transaction_mode: :deferred
 
+config :pifi, PiFi.Cache.Entry,
+  services: [cache: {AshStorage.Service.Disk, root: Path.expand("../cache", __DIR__)}]
+
 config :pifi, PiFi.Radio.RadioBrowser,
   plug: {Req.Test, PiFi.Radio.RadioBrowser},
   retry: false

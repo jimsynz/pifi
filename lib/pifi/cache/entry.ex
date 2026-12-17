@@ -12,6 +12,11 @@ defmodule PiFi.Cache.Entry do
   them doesn't compile. The `put` actions take `content_type` and the variant fields
   as arguments, and `PiFi.Cache.Entry.Changes.Write` sets them.
 
+  **A variant row is in `variants` only once it is ready.** `AshStorage` filters that
+  relationship on `variant_status`, which it sets on a variant that it generates
+  itself. This firmware writes its thumbnails through `:put`, with the bytes already
+  made, so `Changes.Write` marks such a row ready as it writes it.
+
   This resource adds three things of its own.
 
   - `namespace` says which part of the firmware the entry belongs to, and
@@ -72,6 +77,14 @@ defmodule PiFi.Cache.Entry do
   end
 
   blob do
+  end
+
+  # **The configuration defines this service, and not this resource.** Its root is the
+  # cache directory beside the database, and the database sits in a different place on
+  # a host and on a board. Each row stores the name, and a purge finds the file through
+  # it. See `PiFi.Cache.directory/0`.
+  services do
+    service :cache
   end
 
   actions do

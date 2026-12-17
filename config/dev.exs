@@ -5,6 +5,9 @@ config :pifi, PiFi.Repo,
   show_sensitive_data_on_connection_error: true,
   pool_size: 10
 
+config :pifi, PiFi.Cache.Entry,
+  services: [cache: {AshStorage.Service.Disk, root: Path.expand("../cache", __DIR__)}]
+
 config :ash, policies: [show_policy_breakdowns?: true]
 config :phoenix, stacktrace_depth: 20, plug_init_mode: :runtime
 config :logger, default_formatter: [format: "[$level] $message

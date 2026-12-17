@@ -11,6 +11,7 @@
     :ash_oban,
     :oban,
     :ash_sqlite,
+    :ash_storage,
     :ash,
     :reactor,
     :gettext,

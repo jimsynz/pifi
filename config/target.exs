@@ -83,6 +83,8 @@ config :pifi, PiFi.Repo,
   cache_size: -4_000,
   pool_size: 10
 
+config :pifi, PiFi.Cache.Entry, services: [cache: {AshStorage.Service.Disk, root: "/root/cache"}]
+
 config :pifi, Oban, queues: [default: 2, artwork: 1]
 
 config :oban_met, auto_start: development_firmware?

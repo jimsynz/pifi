@@ -22,8 +22,6 @@ defmodule PiFi.Cache do
   alias PiFi.Cache.Entry
   alias PiFi.Cache.Touches
 
-  @directory "cache"
-
   # The reserve protects the database and the room for a download. It is a fixed
   # number and not a share of the partition: a share of 14.2 GB gives a reserve that
   # grows for no reason, and a share of a small card gives one too small to matter.
@@ -104,7 +102,7 @@ defmodule PiFi.Cache do
   Remove every entry that a query names, and its file with it.
 
   This is one bulk destroy and not a read and a purge for each row. `:stream` is not
-  optional: `purge_blob` deletes the file in a `before_action` hook, and a strategy
+  optional: `purge_blob` deletes the file in a hook of the action, and a strategy
   that writes the rows in one statement would leave every file behind.
 
       PiFi.Cache.Entry
@@ -180,10 +178,17 @@ defmodule PiFi.Cache do
 
   It lives on the application data partition, beside the database. That partition is
   the only writable storage of the device.
+
+  **It is the root of the `:cache` service of `PiFi.Cache.Entry`**, which the
+  configuration of each build defines. `AshStorage` finds a file through that service
+  when it purges an entry, so a second answer here would purge in one directory and
+  write in another.
   """
   @spec directory() :: String.t()
   def directory do
-    PiFi.Device.storage!().path |> Path.join(@directory) |> Path.expand()
+    {AshStorage.Service.Disk, options} = AshStorage.Services.fetch!(Entry, :cache)
+
+    options |> Keyword.fetch!(:root) |> Path.expand()
   end
 
   @doc """

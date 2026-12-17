@@ -35,7 +35,10 @@ defmodule PiFi.Cache.Entry.Changes.Write do
 
   alias AshStorage.Service.Context
   alias AshStorage.Service.Disk
+  alias AshStorage.Service.Source
   alias PiFi.Cache
+
+  @service :cache
 
   @impl true
   def change(changeset, _options, _context) do
@@ -51,14 +54,10 @@ defmodule PiFi.Cache.Entry.Changes.Write do
        when is_binary(namespace) and is_binary(entry_key) do
     changeset
     |> Ash.Changeset.force_change_attribute(:key, Cache.storage_key(namespace, entry_key))
-    # `AshStorage.BlobResource.Changes.PurgeFile` calls `blob.service_name.delete/2`,
-    # so this field names the module and not a short name for it.
-    |> Ash.Changeset.force_change_attribute(:service_name, Disk)
-    # The attribute holds a map, and `AshStorage.Service.Disk` reads a keyword list
-    # from the context. The two shapes are not the same, so each one gets its own.
-    |> Ash.Changeset.force_change_attribute(:service_opts, %{root: Cache.directory()})
+    |> Ash.Changeset.force_change_attribute(:service_name, Atom.to_string(@service))
     |> filename(entry_key)
     |> copy_arguments()
+    |> ready_variant()
   end
 
   # A namespace or a key that is absent fails the validation of the attribute, and
@@ -89,6 +88,15 @@ defmodule PiFi.Cache.Entry.Changes.Write do
     end)
   end
 
+  # A thumbnail arrives here with its bytes already made, so its row is ready the moment
+  # it exists. `variants` holds a ready row and nothing else.
+  defp ready_variant(changeset) do
+    case Ash.Changeset.get_attribute(changeset, :variant_of_blob_id) do
+      nil -> changeset
+      _source -> Ash.Changeset.force_change_attribute(changeset, :variant_status, :ready)
+    end
+  end
+
   defp upload(changeset) do
     case Ash.Changeset.get_argument(changeset, :path) do
       nil -> write_bytes(changeset, Ash.Changeset.get_argument(changeset, :bytes))
@@ -98,24 +106,29 @@ defmodule PiFi.Cache.Entry.Changes.Write do
 
   defp write_bytes(changeset, bytes) do
     key = Ash.Changeset.get_attribute(changeset, :key)
+    {Disk, options} = AshStorage.Services.fetch!(Cache.Entry, @service)
+    context = Context.new(options, service: @service, blob_resource: Cache.Entry)
 
-    case Disk.upload(key, bytes, %Context{service_opts: [root: Cache.directory()]}) do
-      :ok ->
+    # A disk keeps nothing about a blob beyond its file, so the state that `upload/3`
+    # returns is empty and the row has nothing to store from it.
+    case Disk.upload(key, Source.new(bytes), context) do
+      {:ok, _state} ->
         changeset
         |> Ash.Changeset.force_change_attribute(:byte_size, byte_size(bytes))
         |> Ash.Changeset.force_change_attribute(:checksum, checksum(bytes))
         |> Ash.Changeset.force_change_attribute(:last_accessed_at, DateTime.utc_now())
 
-      {:error, reason} ->
+      {:error, error} ->
         Ash.Changeset.add_error(changeset,
           field: :bytes,
-          message: "could not be written: #{inspect(reason)}"
+          message: "could not be written: #{Exception.message(error)}"
         )
     end
   end
 
-  # `AshStorage.Service.Disk` holds no move, so this does the two steps that its
-  # `upload/3` does for bytes: it makes the directory, and it puts the file there.
+  # `AshStorage.Service.Disk` holds no move. Its `upload/3` writes the bytes to a file
+  # beside the key and renames that file over the key, so this makes the directory and
+  # does the rename from the file that the caller wrote. No byte is copied.
   #
   # The destination is `Cache.directory/0` and the `key`, and the `key` is the
   # namespace and the entry key. `PiFi.Cache.Entry` constrains both of those, so
@@ -139,8 +152,13 @@ defmodule PiFi.Cache.Entry.Changes.Write do
     end
   end
 
-  # AshStorage defines the checksum of a blob as base64 MD5, and checks a download
+  # AshStorage reads a checksum with no tag as base64 MD5, and checks a download
   # against it. It detects a damaged file, and it guards nothing.
+  #
+  # **It stays MD5, though `AshStorage` stores a tagged SHA-256 for a file that it
+  # uploads itself.** `PiFiWeb.ArtworkController` sends this field as the entity tag
+  # of a thumbnail, and a new algorithm would move the tag of every picture that a
+  # browser already holds.
   @sobelow_skip ["Crypto.WeakHash"]
   defp checksum(bytes), do: :crypto.hash(:md5, bytes) |> Base.encode64()
 end
