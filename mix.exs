@@ -179,7 +179,7 @@ defmodule PiFi.MixProject do
       {:vintage_net, "~> 0.13", targets: @all_targets},
       {:vintage_net_wizard,
        github: "nerves-networking/vintage_net_wizard",
-       ref: "f703dec06f9d254f1df607dbfd241fb24072dfee",
+       ref: "c7b9ececf97f2ca14d3530450f11c2c4692b4cea",
        targets: @all_targets},
       {:nerves_system_pifi_rpi0_2,
        git: "https://harton.dev/mypihifiguy/nerves_system_pifi_rpi0_2.git",
