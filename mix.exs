@@ -132,7 +132,7 @@ defmodule PiFi.MixProject do
       {:circuits_i2c, "~> 2.1"},
       {:foc_peripheral,
        git: "https://harton.dev/mypihifiguy/foc_peripheral.git", branch: "main", sparse: "host"},
-      {:espex, "~> 0.13"},
+      {:espex, "~> 0.13", override: true},
       {:homex, github: "jimsynz/homex", branch: "feat/media-player-entity"},
       {:muontrap, "~> 2.0", override: true},
       {:circuits_spi, "~> 2.1"},
