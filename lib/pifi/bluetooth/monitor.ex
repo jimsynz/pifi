@@ -75,10 +75,8 @@ defmodule PiFi.Bluetooth.Monitor do
   @doc """
   Hear about a device that changed on the bus.
 
-  `PiFi.Bluetooth.Watcher` holds the subscriptions, because the library matches a
-  namespace in a way that only an exact path works for and one subscription for each
-  paired device is what that costs. It hands a connection change here rather than this
-  process subscribing to the same paths again.
+  `PiFi.Bluetooth.Watcher` holds the subscriptions, one for each paired device. It hands
+  a connection change here rather than this process subscribing to the same paths again.
   """
   @spec connection_changed() :: :ok
   def connection_changed do

@@ -32,6 +32,16 @@ defmodule PiFi.MixProject do
     :error -> :ok
   end
 
+  # `dbus` compiles a NIF, and rebar3 leaves the object in `deps/dbus/c_src`, which every
+  # target shares. It compares timestamps and not architectures, so a target build after
+  # a host build links the x86 object and stops with `file in wrong format`. The library
+  # itself goes to `_build`, so removing the object costs one small compile, and only
+  # when `dbus` compiles again.
+  __DIR__
+  |> Path.join("deps/dbus/c_src/*.o")
+  |> Path.wildcard()
+  |> Enum.each(&File.rm/1)
+
   @app :pifi
   @version "0.1.0"
   # This product ships one board, and the list holds that board alone. The
@@ -101,7 +111,7 @@ defmodule PiFi.MixProject do
       {:nbpr_vorbis_tools, "~> 1.4", targets: @all_targets},
       {:nbpr_libvips, "~> 8.18", targets: @all_targets},
       {:nbpr_librespot, "~> 0.8", targets: @all_targets},
-      {:dbus, "~> 0.8"},
+      {:dbus, "~> 1.0"},
       {:nbpr_dbus, "~> 1.14", targets: @all_targets},
       {:nbpr_bluez5_utils, "~> 5.79", targets: @all_targets},
       {:nbpr_sbc, "~> 2.1", targets: @all_targets},
@@ -122,7 +132,7 @@ defmodule PiFi.MixProject do
       {:circuits_i2c, "~> 2.1"},
       {:foc_peripheral,
        git: "https://harton.dev/mypihifiguy/foc_peripheral.git", branch: "main", sparse: "host"},
-      {:espex, "~> 0.9"},
+      {:espex, "~> 0.13"},
       {:homex, github: "jimsynz/homex", branch: "feat/media-player-entity"},
       {:muontrap, "~> 2.0", override: true},
       {:circuits_spi, "~> 2.1"},

@@ -56,8 +56,8 @@ defmodule PiFi.Bluetooth.Devices do
   @bluealsa "org.bluealsa"
   alias PiFi.Bluetooth.Watcher
 
-  # How long a headset that was asleep gets to finish connecting after this library has
-  # already given up waiting for it. See `connect/1`.
+  # How long a headset that was asleep gets to finish connecting after
+  # `PiFi.Bluetooth.Bus` has already given up waiting for it. See `connect/1`.
   @settle 2_000
   @settle_attempts 10
 
@@ -219,7 +219,7 @@ defmodule PiFi.Bluetooth.Devices do
   # clears it. So this believes the adapter rather than the answer: if it really is
   # scanning, asking twice is not a failure, and if it is not, the phantom is cleared
   # and a fresh scan started.
-  defp started(path, {:error, {:"org.bluez.Error.InProgress", _message}} = answer, clear?) do
+  defp started(path, {:error, {"org.bluez.Error.InProgress", _message}} = answer, clear?) do
     case {adapter(), clear?} do
       {{:ok, %{discovering?: true}}, _clear?} ->
         :ok
@@ -249,7 +249,7 @@ defmodule PiFi.Bluetooth.Devices do
 
   # A scan that was not running is one that is stopped, which is what the caller wanted.
   defp stopped({:ok, _answer}), do: :ok
-  defp stopped({:error, {:"org.bluez.Error.Failed", "No discovery started"}}), do: :ok
+  defp stopped({:error, {"org.bluez.Error.Failed", "No discovery started"}}), do: :ok
   defp stopped({:error, reason}), do: {:error, reason}
 
   @doc """
@@ -286,7 +286,9 @@ defmodule PiFi.Bluetooth.Devices do
     # already worked, and only the trust that follows it failed.
     trusted = {:dbus_variant, :boolean, true}
 
-    case Bus.call(path, @properties, "Set", [@device_interface, "Trusted", trusted]) do
+    arguments = {[:string, :string, :variant], [@device_interface, "Trusted", trusted]}
+
+    case Bus.call(path, @properties, "Set", arguments) do
       {:ok, _answer} -> :ok
       {:error, reason} -> {:error, reason}
     end
@@ -295,19 +297,15 @@ defmodule PiFi.Bluetooth.Devices do
   @doc """
   Open the audio connection to a paired device.
 
-  **A timeout here does not mean it failed.** Every D-Bus method of this library is
-  capped at five seconds — `dbus_peer_connection:call/2` waits that long and throws, and
-  nothing a caller passes reaches it — while a headset waking from sleep takes longer
-  than that to answer. BlueZ carries on regardless of what this process has stopped
-  waiting for, so a timeout is answered by watching the device rather than by reporting
-  a failure that has not happened.
+  **A timeout here does not mean it failed.** `PiFi.Bluetooth.Bus` stops waiting after
+  55 seconds. BlueZ carries on regardless, so a timeout is answered by watching the
+  device rather than by reporting a failure that has not happened.
   """
   @spec connect(String.t()) :: :ok | {:error, term()}
   def connect(path) do
     case Bus.call(path, @device_interface, "Connect") do
       {:ok, _answer} -> :ok
-      {:error, {:timeout, _call}} -> settled(path, @settle_attempts)
-      {:error, {{:timeout, _inner}, _outer}} -> settled(path, @settle_attempts)
+      {:error, :timeout} -> settled(path, @settle_attempts)
       {:error, reason} -> {:error, reason}
     end
   end
@@ -340,12 +338,8 @@ defmodule PiFi.Bluetooth.Devices do
   @spec forget(String.t()) :: :ok | {:error, term()}
   def forget(path) do
     case adapter() do
-      # **`RemoveDevice` takes a plain object path and not a tagged one.** The library
-      # reads the signature out of the introspection and marshals the string itself, so
-      # `{:object_path, path}` gave `InvalidParameters "o"`. Only `Set` needs a tag,
-      # because only `Set` takes a variant.
       {:ok, %{path: adapter}} ->
-        acted(Bus.call(adapter, @adapter_interface, "RemoveDevice", [path]))
+        acted(Bus.call(adapter, @adapter_interface, "RemoveDevice", {[:object_path], [path]}))
 
       :error ->
         {:error, :no_adapter}

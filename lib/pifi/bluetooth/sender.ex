@@ -198,7 +198,9 @@ defmodule PiFi.Bluetooth.Sender do
   defp found_adapter(_object), do: nil
 
   defp put(path, property, value) do
-    case Bus.call(path, @properties, "Set", [@adapter_interface, property, value]) do
+    arguments = {[:string, :string, :variant], [@adapter_interface, property, value]}
+
+    case Bus.call(path, @properties, "Set", arguments) do
       {:ok, _answer} -> :ok
       {:error, reason} -> {:error, reason}
     end

@@ -23,11 +23,11 @@ defmodule PiFi.Bluetooth.Agent do
 
   ## Serving a D-Bus object rather than calling one
 
-  Everything else here calls BlueZ. This is called *by* it, which is the other direction
-  and a different part of the library: an object is registered against the service that
-  `dbus_service_reg` keeps, and a call addressed to this connection falls through to it.
-  BlueZ introspects the path before it uses it, so `Introspect` is answered too — a path
-  that could not describe itself would be registered and never called.
+  Everything else here calls BlueZ. This is called *by* it, which is the other direction:
+  this process exports the path on the connection of `PiFi.Bluetooth.Bus`, and the
+  library sends it each call that BlueZ makes to that path. BlueZ introspects the path
+  before it uses it, so `Introspect` is answered too — a path that could not describe
+  itself would be registered and never called.
   """
 
   use GenServer
@@ -41,7 +41,8 @@ defmodule PiFi.Bluetooth.Agent do
   @manager_path "/org/bluez"
   @manager_interface "org.bluez.AgentManager1"
 
-  @member 3
+  # `?FIELD_MEMBER` of `dbus/include/dbus.hrl`, which Elixir can't include.
+  @field_member 3
 
   # The bus connects in a continue of its own, so the first attempt is often too early.
   @attempts 10
@@ -121,9 +122,15 @@ defmodule PiFi.Bluetooth.Agent do
   def handle_continue(:register, state) do
     with :ok <- serve(),
          {:ok, _answer} <-
-           Bus.call(@manager_path, @manager_interface, "RegisterAgent", [@path, @capability]),
+           Bus.call(@manager_path, @manager_interface, "RegisterAgent", {
+             [:object_path, :string],
+             [@path, @capability]
+           }),
          {:ok, _default} <-
-           Bus.call(@manager_path, @manager_interface, "RequestDefaultAgent", [@path]) do
+           Bus.call(@manager_path, @manager_interface, "RequestDefaultAgent", {
+             [:object_path],
+             [@path]
+           }) do
       Logger.info("Bluetooth registered its pairing agent.")
 
       {:noreply, %{state | registered?: true}}
@@ -160,65 +167,49 @@ defmodule PiFi.Bluetooth.Agent do
   @impl GenServer
   def handle_info(:register, state), do: handle_continue(:register, state)
 
-  def handle_info({:dbus_method_call, message, connection}, state) do
-    answer(:dbus_message.get_field(@member, message), message, connection)
+  def handle_info({:dbus, connection, :method_call, _serial, call}, state) do
+    member = :dbus_message.find_field(@field_member, call)
+
+    reply(connection, call, answer(member, call))
 
     {:noreply, state}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp answer("Introspect", message, connection) do
-    reply(connection, :dbus_message.return(message, [:string], [@introspection]))
+  defp answer("Introspect", call) do
+    :dbus_method_return.build(call, [:string], [@introspection])
   end
 
-  defp answer(member, message, connection) when member in @approved do
+  defp answer(member, call) when member in @approved do
     Logger.debug("Bluetooth agent approved #{member}.")
 
-    reply(connection, :dbus_message.return(message, [], []))
+    :dbus_method_return.build(call, [], [])
   end
 
-  defp answer(member, message, connection) when member in @refused do
-    reply(
-      connection,
-      :dbus_message.error(message, :"org.bluez.Error.Rejected", "This device has no keypad.")
-    )
+  defp answer(member, call) when member in @refused do
+    :dbus_error.build(call, "org.bluez.Error.Rejected", "This device has no keypad.")
   end
 
-  defp answer(member, message, connection) do
-    reply(
-      connection,
-      :dbus_message.error(
-        message,
-        :"org.freedesktop.DBus.Error.UnknownMethod",
-        "The agent does not do #{member}."
-      )
-    )
-  end
+  defp answer(_member, call), do: :dbus_error.unknown_method(call)
 
-  defp reply(connection, message) do
-    :dbus_connection.cast(connection, message)
-  rescue
-    exception -> Logger.warning("Bluetooth agent could not answer: #{inspect(exception)}")
-  catch
-    :exit, reason -> Logger.warning("Bluetooth agent could not answer: #{inspect(reason)}")
-  end
-
-  # **The library keeps one service for calls that name no exported name**, and a
-  # message BlueZ sends back to this connection is one of those. It offers no accessor
-  # for it, so the state of the registry is where it comes from.
-  defp serve do
-    with pid when is_pid(pid) <- Process.whereis(:dbus_service_reg),
-         service when is_pid(service) <- :sys.get_state(pid) |> elem(1),
-         :ok <- :dbus_service.register_object(service, @path, self()) do
-      :ok
-    else
-      nil -> {:error, :no_service_registry}
-      {:already_registered, _path} -> :ok
-      other -> {:error, other}
+  defp reply(connection, call, reply) do
+    case :dbus_connection.reply(connection, call, reply) do
+      :ok -> :ok
+      {:error, reason} -> unanswered(reason)
     end
-  rescue
-    exception -> {:error, exception}
+  catch
+    :exit, reason -> unanswered(reason)
+  end
+
+  defp unanswered(reason) do
+    Logger.warning("Bluetooth agent could not answer: #{inspect(reason)}")
+  end
+
+  defp serve do
+    with {:ok, connection} <- Bus.connection() do
+      :dbus_connection.export(connection, @path)
+    end
   catch
     :exit, reason -> {:error, reason}
   end
@@ -226,7 +217,7 @@ defmodule PiFi.Bluetooth.Agent do
   @doc false
   @impl GenServer
   def terminate(_reason, %{registered?: true}) do
-    Bus.call(@manager_path, @manager_interface, "UnregisterAgent", [@path])
+    Bus.call(@manager_path, @manager_interface, "UnregisterAgent", {[:object_path], [@path]})
 
     :ok
   end

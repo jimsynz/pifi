@@ -18,19 +18,10 @@ defmodule PiFi.Bluetooth.Watcher do
 
   ## One subscription for each paired device, and not one for the adapter
 
-  Watching the adapter's whole path would be cheaper and it does not work. The library
-  matches a namespace with
-
-      match_path({P, true}, NS) -> lists:prefix(filename:split(NS), filename:split(P)).
-
-  where `P` is the namespace that was registered and `NS` is the path the signal came
-  from — so it asks whether the incoming path is a prefix of the namespace, which is
-  backwards. `/org/bluez/hci0` matches itself and every `/org/bluez/hci0/dev_…` under it
-  is dropped. A board subscribed to the adapter, saw the adapter's own `Discovering`
-  change, and heard nothing at all about any headset.
-
-  An exact path matches on the clause above it and works, so this follows each paired
-  device instead. There are few of them, and a device nobody paired cannot be an output.
+  One rule for everything under the adapter would also match every device in range, and
+  BlueZ reports the signal strength of each of them while a discovery runs. A device
+  nobody paired cannot be an output, so this follows each paired one, and there are few
+  of them.
 
   **`PropertiesChanged` says only what changed.** A signal that carries no `Connected`
   is a battery level or a name, and it is ignored rather than read for a field that is
@@ -57,10 +48,8 @@ defmodule PiFi.Bluetooth.Watcher do
   # Long enough for BlueALSA to have the PCM that BlueZ has already promised.
   @settle 6_000
 
-  # **A connect to a device that is switched off takes about twenty seconds to fail**,
-  # because `PiFi.Bluetooth.Devices.connect/1` waits out the five second cap the library
-  # imposes and then watches the device. Thirty leaves ten seconds of quiet between
-  # attempts; anything shorter overlaps with itself.
+  # BlueZ decides how long a connect to a device that is switched off takes to fail. One
+  # that is still going when the next attempt starts makes BlueZ refuse the second.
   @reconnect :timer.seconds(30)
 
   @doc false
@@ -170,9 +159,8 @@ defmodule PiFi.Bluetooth.Watcher do
       told()
 
       # **A telephone connecting is the same signal and a different question.** This
-      # process owns the subscriptions, because the library only matches an exact path
-      # and one for each paired device is what that costs, so the monitor is handed the
-      # change rather than subscribing to the same paths again.
+      # process owns the subscriptions, one for each paired device, so the monitor
+      # is handed the change rather than subscribing to the same paths again.
       Monitor.connection_changed()
     end
 
@@ -191,9 +179,8 @@ defmodule PiFi.Bluetooth.Watcher do
   # a paused track whose output went, a device that is awake, and Bluetooth on. A radio
   # that reached at any other time would be poking at a headset in a drawer.
   #
-  # **The connect does not run here.** It takes about twenty seconds for a device that
-  # is switched off, and this process carries the signals that say a device arrived —
-  # twenty seconds of those queueing behind it is twenty seconds of a page not knowing.
+  # **The connect does not run here.** It can take most of a minute, and this process
+  # carries the signals that say a device arrived, which would all queue behind it.
   defp reach_for_the_waited_on do
     with true <- PiFi.Bluetooth.enabled?(),
          chosen when is_binary(chosen) <- Player.waiting_for_output(),
