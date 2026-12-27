@@ -25,6 +25,28 @@ defmodule PiFi.AirPlay.Server do
   than one still starting. So the order is: listen, then advertise. Switching off goes
   the other way, and `MdnsLite` is told to forget the service before the socket closes.
 
+  ## The advertisement goes out again every minute
+
+  `mdns_lite` announces once, when its responder starts, and after that only answers
+  queries. That isn't enough when the telephone is on another subnet. On 2026-12-25 the
+  router between 192.168.5.x and 192.168.3.x didn't forward a telephone's queries at
+  all: it answered them from a cache filled by the multicast it overheard. The device
+  answers the Apple TV's queries by unicast, so the router never sees those answers.
+  Once the cached records lapsed, the device vanished from the telephone's list, even
+  though `_airplay._tcp` was still registered and port 7000 still answered.
+
+  So while the listener is up, `:announcer` calls `MdnsLite.announce_services/0` each
+  minute. The service PTR and TXT records carry the 75 minute TTL that RFC 6762 gives
+  them, but the SRV and A records carry 120 seconds, because they name a host whose
+  address can change. A telephone that finds the service in the cache still needs those
+  two to reach it, and the minute keeps them fresh there. It also covers a router that
+  restarts and forgets what it had.
+
+  RFC 6762 asks a responder not to announce without a reason to think the network
+  changed, and a router that never forwards queries is the reason here.
+  `MdnsLite.announce_services/0` and `:service_ttl` come from a fork of `mdns_lite`
+  until upstream takes them; see `mix.exs`.
+
   ## Port 7000, and nothing chooses otherwise
 
   Unlike the Plex player, which names its own port when it publishes its address, an
@@ -171,6 +193,7 @@ defmodule PiFi.AirPlay.Server do
     alias PiFi.AirPlay.Advertisement
 
     @service_id :airplay
+    @announce_every :timer.minutes(1)
 
     # A telephone that read the record and found nothing listening looks at a broken
     # receiver, so this happens after the socket is open and never before it.
@@ -180,12 +203,29 @@ defmodule PiFi.AirPlay.Server do
       |> Advertisement.service(@port)
       |> MdnsLite.add_mdns_service()
 
+      Supervisor.start_child(__MODULE__, announcer())
+
       Logger.info("AirPlay is listening on #{@port}.")
 
       :ok
     end
 
-    defp withdraw, do: MdnsLite.remove_mdns_service(@service_id)
+    defp withdraw do
+      Supervisor.terminate_child(__MODULE__, :announcer)
+      Supervisor.delete_child(__MODULE__, :announcer)
+
+      MdnsLite.remove_mdns_service(@service_id)
+    end
+
+    defp announcer do
+      Supervisor.child_spec({Task, &announce_forever/0}, id: :announcer, restart: :permanent)
+    end
+
+    defp announce_forever do
+      Process.sleep(@announce_every)
+      MdnsLite.announce_services()
+      announce_forever()
+    end
   end
 
   # `/root` is the writable partition of a target and somebody's home directory on a

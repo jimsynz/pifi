@@ -84,7 +84,7 @@ defmodule PiFi.MixProject do
     [
       no_warn_undefined: [
         NBPR.Bluez5Utils.Bluetoothd,
-        NBPR.BluezAlsa.Bluealsad,
+        NBPR.BluezAlsa.Bluealsa,
         NBPR.Dbus.DbusDaemon,
         NBPR.Librespot.Librespot
       ]
@@ -187,6 +187,16 @@ defmodule PiFi.MixProject do
       {:nerves_pack, "~> 0.7.1", targets: @all_targets},
       {:nerves_time, "~> 0.4", targets: @all_targets},
       {:vintage_net, "~> 0.13", targets: @all_targets},
+      # Forks until upstream takes the changes: `pifi` adds `:service_ttl` and
+      # `MdnsLite.announce_services/0`, which `PiFi.AirPlay.Server` needs, and
+      # `power-save` adds the `:power_save` WiFi option. `nerves_pack` names both.
+      {:mdns_lite,
+       github: "jimsynz/mdns_lite", branch: "pifi", override: true, targets: @all_targets},
+      {:vintage_net_wifi,
+       github: "jimsynz/vintage_net_wifi",
+       branch: "power-save",
+       override: true,
+       targets: @all_targets},
       {:vintage_net_wizard,
        github: "nerves-networking/vintage_net_wizard",
        ref: "c1b94e988cee86b592888847eabf048ee26161d1",

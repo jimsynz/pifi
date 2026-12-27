@@ -22,7 +22,7 @@ defmodule PiFi.Source.Bluetooth do
 
   This device has played *to* a Bluetooth speaker since before this existed, and that
   is an output rather than a source: `PiFi.Output.Alsa` lists a paired speaker beside
-  the USB DAC. The two share the adapter, the daemons and the pairings, and `bluealsad`
+  the USB DAC. The two share the adapter, the daemons and the pairings, and `bluealsa`
   runs `a2dp-source` and `a2dp-sink` at once, so a person can listen on headphones and
   cast from a telephone without either switch knowing about the other.
 

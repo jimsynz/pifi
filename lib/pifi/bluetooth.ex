@@ -55,7 +55,7 @@ defmodule PiFi.Bluetooth do
   require Logger
 
   alias NBPR.Bluez5Utils.Bluetoothd
-  alias NBPR.BluezAlsa.Bluealsad
+  alias NBPR.BluezAlsa.Bluealsa
   alias NBPR.Dbus.DbusDaemon
   alias PiFi.Settings
 
@@ -70,7 +70,7 @@ defmodule PiFi.Bluetooth do
   @plugin_config "etc/alsa/conf.d/20-bluealsa.conf"
 
   # **One daemon serves both directions.** `a2dp-source` sends audio to a speaker and
-  # `a2dp-sink` takes it from a telephone, and `bluealsad` takes both at once, so a
+  # `a2dp-sink` takes it from a telephone, and `bluealsa` takes both at once, so a
   # person can listen on headphones and cast from a telephone without either switch
   # knowing about the other. See `PiFi.Source.Bluetooth`.
   @profiles ["a2dp-source", "a2dp-sink"]
@@ -390,36 +390,16 @@ defmodule PiFi.Bluetooth do
     }
   end
 
-  # **`binary_path/0` of this one names a binary that is not there.** bluez-alsa renamed
-  # the daemon `bluealsa` to `bluealsad` in v5.0.0, Buildroot 2026.05.3 builds v4.3.1,
-  # and the wrapper carries the v5 name. A board reported
-  # `.../nbpr_bluez_alsa-4.3.1/priv/usr/bin/bluealsad` while the package ships
-  # `bluealsa` beside `bluealsa-aplay` and `bluealsa-cli`.
-  #
-  # The fix is merged in NBPR and cannot be released: a package version there mirrors
-  # the version of the thing it packages, and 4.3.1 fills every slot hex.pm accepts.
-  # So this builds the path the way the package does and takes `argv/1` from it, which
-  # was always right. Delete `bluealsa_path/0` when a release carries the corrected one.
   defp bluealsa do
     %{
       id: :bluealsa,
       start:
         {MuonTrap.Daemon, :start_link,
          [
-           bluealsa_path(),
-           Bluealsad.argv(profiles: @profiles),
+           Bluealsa.binary_path(),
+           Bluealsa.argv(profiles: @profiles),
            [log_output: :info, log_prefix: "bluealsa: ", stderr_to_stdout: true]
          ]}
     }
-  end
-
-  # **An NBPR binary runs from the package's priv and not from the rootfs.** The `path:`
-  # in a package declaration reads like `/usr/bin/…` and is a path inside `priv`, so
-  # nothing of NBPR is on `PATH` and a literal rootfs path finds nothing at all.
-  defp bluealsa_path do
-    :nbpr_bluez_alsa
-    |> :code.priv_dir()
-    |> to_string()
-    |> Path.join("usr/bin/bluealsa")
   end
 end

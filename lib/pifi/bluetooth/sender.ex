@@ -6,7 +6,7 @@ defmodule PiFi.Bluetooth.Sender do
   this device can play *to*. This is what a telephone sees when it looks for a speaker,
   and what it hands over once it has found one.
 
-  **The profile is the whole of the difference.** `bluealsad` takes `a2dp-source` to
+  **The profile is the whole of the difference.** `bluealsa` takes `a2dp-source` to
   send audio and `a2dp-sink` to take it, and `PiFi.Bluetooth` gives it both, so one
   daemon serves a pair of headphones and a telephone at the same time.
 
