@@ -33,6 +33,8 @@ if Mix.target() != :host do
 
     @behaviour PiFi.Device.Wifi
 
+    require Logger
+
     alias PiFi.Device.Wifi
 
     # wpa_supplicant refuses anything shorter, so it is worth saying so here rather than
@@ -97,6 +99,32 @@ if Mix.target() != :host do
           remaining -> write(interface, remaining)
         end
       end
+    end
+
+    @doc """
+    Turn the adapter's power save off, and keep it off across a restart.
+
+    The setup wizard saves a configuration that holds the networks and nothing else, so
+    this adds the setting after setup rather than relying on a default. It runs at each
+    boot and changes something once. `write/2` keeps every key it doesn't touch, so a
+    network joined or forgotten later leaves the setting alone. See
+    `PiFi.Device.Wifi.with_power_save_off/1` for why it is off.
+
+    A failure is logged rather than returned, because it must not stop the boot.
+    """
+    @spec keep_awake() :: :ok
+    def keep_awake do
+      with {:ok, interface} <- wifi_interface(),
+           {:changed, configuration} <-
+             interface |> configuration() |> Wifi.with_power_save_off() do
+        Logger.info("Turning Wi-Fi power save off on #{interface}.")
+
+        with {:error, reason} <- VintageNet.configure(interface, configuration, persist: true) do
+          Logger.warning("Couldn't turn Wi-Fi power save off: #{inspect(reason)}")
+        end
+      end
+
+      :ok
     end
 
     defp interface do

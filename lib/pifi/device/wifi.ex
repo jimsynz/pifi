@@ -209,6 +209,37 @@ defmodule PiFi.Device.Wifi do
   @spec joinable?(security()) :: boolean()
   def joinable?(security), do: security in [:open, :wpa2, :wpa3]
 
+  @doc """
+  The interface configuration with the adapter's power save turned off, or `:unchanged`
+  when it is off already.
+
+  **Power save delays what comes in.** The radio sleeps between beacons, and a packet for
+  it waits at the access point until it wakes. `brcmfmac`, the driver on the Zero 2 W,
+  turns power save on by default, and a device with it on timed out on requests to its
+  web interface. Audio from a telephone arrives over that same radio.
+
+      iex> config = %{type: VintageNetWiFi, vintage_net_wifi: %{networks: [%{ssid: "Home"}]}}
+      iex> PiFi.Device.Wifi.with_power_save_off(config)
+      {:changed, %{type: VintageNetWiFi, vintage_net_wifi: %{networks: [%{ssid: "Home"}], power_save: false}}}
+
+      iex> config = %{vintage_net_wifi: %{networks: [%{ssid: "Home"}], power_save: false}}
+      iex> PiFi.Device.Wifi.with_power_save_off(config)
+      :unchanged
+
+  **A configuration with no network is left alone.** It is the default one before setup,
+  and the setup wizard replaces it whole when a person picks a network.
+
+      iex> PiFi.Device.Wifi.with_power_save_off(%{type: VintageNetWiFi})
+      :unchanged
+  """
+  @spec with_power_save_off(map()) :: {:changed, map()} | :unchanged
+  def with_power_save_off(%{vintage_net_wifi: %{power_save: false}}), do: :unchanged
+
+  def with_power_save_off(%{vintage_net_wifi: %{networks: [_ | _]} = wifi} = config),
+    do: {:changed, %{config | vintage_net_wifi: Map.put(wifi, :power_save, false)}}
+
+  def with_power_save_off(_config), do: :unchanged
+
   defp strongest(ssid, points, known) do
     point = Enum.max_by(points, & &1.signal_percent)
 

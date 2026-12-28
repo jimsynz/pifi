@@ -163,6 +163,8 @@ defmodule PiFi.Application do
       ]
     end
   else
+    alias PiFi.Device.Wifi.Adapter, as: WifiAdapter
+
     # Setup mode and normal operation cannot happen together, because each one
     # needs port 80. See `PiFi.Setup`.
     defp start_app do
@@ -170,8 +172,12 @@ defmodule PiFi.Application do
       report_last_boot()
 
       case PiFi.Setup.start() do
-        :running -> Supervisor.start_link([PiFi.Setup.Monitor], supervisor_options())
-        :not_needed -> start_normally()
+        :running ->
+          Supervisor.start_link([PiFi.Setup.Monitor], supervisor_options())
+
+        :not_needed ->
+          WifiAdapter.keep_awake()
+          start_normally()
       end
     end
 
