@@ -52,16 +52,10 @@ defmodule PiFi.Screen.Style do
   @spec ink() :: tuple()
   def ink, do: color_rgb(0xF7, 0xF2, 0xE7)
 
-  @doc "The fill of a panel that sits on the ground."
-  @spec panel() :: tuple()
-  def panel, do: color_rgb(0x1D, 0x1D, 0x1D)
-
   @doc """
   The fill of a panel that sits over artwork.
 
-  A panel over a picture must hide the picture, and `panel/0` over a bright cover
-  leaves the cover showing at the edges of the letters. This is the same colour and
-  it is not quite opaque, so the picture reads as a texture under the panel and never
+  It is not quite opaque, so the picture reads as a texture under the panel and never
   as a thing that takes the words away.
   """
   @spec panel_over_art() :: tuple()

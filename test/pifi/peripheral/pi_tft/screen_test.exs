@@ -1,6 +1,7 @@
 defmodule PiFi.Peripheral.PiTft.ScreenTest do
   use ExUnit.Case, async: true
 
+  alias Emerge.UI.Background
   alias PiFi.Peripheral.PiTft.Screen
   alias PiFi.Screen.{Battery, Network, Style}
   alias PiFi.Test.Drawing
@@ -12,13 +13,30 @@ defmodule PiFi.Peripheral.PiTft.ScreenTest do
              "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGO4o6GBFTEMLQkAe3tLAfuiUfAAAAAASUVORK5CYII="
            )
 
-  describe "status_text/1" do
-    test "a device that plays nothing names itself, so a person knows it is awake" do
-      assert Screen.status_text(%{Screen.new() | device_name: "Kitchen"}) == "Kitchen"
+  describe "headline/1" do
+    test "a track gives its title, whatever the state" do
+      assert Screen.headline(%{Screen.new() | state: :playing, title: "Waiata"}) == "Waiata"
+      assert Screen.headline(%{Screen.new() | state: :paused, title: "Waiata"}) == "Waiata"
     end
 
+    test "a device that plays nothing names itself, so a person knows it is awake" do
+      assert Screen.headline(Screen.new()) == "PiFi"
+      assert Screen.headline(%{Screen.new() | device_name: "Kitchen"}) == "Kitchen"
+    end
+
+    test "a state with no title says the state in words" do
+      assert Screen.headline(%{Screen.new() | state: :buffering}) == "Buffering"
+      assert Screen.headline(%{Screen.new() | state: :playing}) == "Nothing is playing"
+    end
+
+    test "a failure says what went wrong, and says Failed when it has no reason" do
+      assert Screen.headline(%{Screen.new() | state: :failed, message: "no route"}) == "no route"
+      assert Screen.headline(%{Screen.new() | state: :failed}) == "Failed"
+    end
+  end
+
+  describe "status_text/1" do
     test "tells a person which state the player is in" do
-      assert Screen.status_text(Screen.new()) == "PiFi"
       assert Screen.status_text(%{Screen.new() | state: :playing}) == "Playing"
       assert Screen.status_text(%{Screen.new() | state: :paused}) == "Paused"
       assert Screen.status_text(%{Screen.new() | state: :failed}) == "Failed"
@@ -121,6 +139,120 @@ defmodule PiFi.Peripheral.PiTft.ScreenTest do
     end
   end
 
+  describe "the artwork of a track" do
+    setup [:splash_file]
+
+    # The size of the cover is the whole point of this layout, so this measures the
+    # pixels. The picture is one flat red, and every edge of the glass must show it.
+    test "it covers the glass, and the card sits over the foot of it", context do
+      {width, height} = Screen.size()
+
+      pixels =
+        %{playing() | artwork_path: context.path}
+        |> Screen.render()
+        |> Drawing.pixels(width, height, context.assets)
+
+      for {x, y} <- [{1, 1}, {width - 2, 1}, {160, 80}, {1, height - 2}, {width - 2, height - 2}] do
+        assert {red, _green, _blue} = pixel(pixels, width, x, y)
+        assert red > 150, "no artwork at #{x}, #{y}"
+      end
+
+      assert {red, green, blue} = pixel(pixels, width, 14, height - 14)
+      assert red < 90 and green < 90 and blue < 90
+    end
+
+    # `PiFi.Event.Player.MetadataChanged` moves no state, so one that arrives after a stop
+    # leaves a stopped view with the title and the cover of the old track.
+    test "a device that plays nothing draws neither the cover nor the title" do
+      view = %{
+        playing()
+        | state: :stopped,
+          artwork_path: "/cover.png",
+          splash_path: "/splash.png"
+      }
+
+      tree = Screen.render(%{view | device_name: "Kitchen"})
+
+      assert Tree.find_by(tree, &(&1.attrs[:background] == cover("/splash.png")))
+      assert Tree.texts(tree) == ["Kitchen"]
+    end
+
+    # A podcast episode has a long title and its show can have a long name, and the card
+    # must not grow until it hides the cover and pushes the bar off the glass.
+    test "a long title leaves the artwork and the bar on the glass", context do
+      {width, height} = Screen.size()
+      long = String.duplicate("A long title. ", 40)
+
+      pixels =
+        %{playing() | title: long, subtitle: long, artwork_path: context.path}
+        |> Screen.render()
+        |> Drawing.pixels(width, height, context.assets)
+
+      assert {red, _green, _blue} = pixel(pixels, width, 160, 90)
+      assert red > 150
+
+      # The bar is the last thing in the card, 9 pixels tall and 10 above its border.
+      assert {red, _green, blue} = pixel(pixels, width, 40, height - 24)
+      assert blue > 150 and red < 90
+    end
+
+    # Emerge spaces an empty child too, so an empty subtitle and an empty bar would leave
+    # a gap under the name.
+    test "a card with one line holds no empty part" do
+      tree = Screen.render(%{Screen.new() | device_name: "Kitchen"})
+      card = Tree.find_by(tree, &(&1.attrs[:background] == Style.panel_over_art()))
+
+      assert [_name] = card.children
+    end
+
+    test "a device with no name of its own draws no card over the mark of the product" do
+      tree = Screen.render(%{Screen.new() | splash_path: "/splash.png"})
+
+      assert Tree.texts(tree) == []
+    end
+
+    defp cover(path) do
+      {:background, background} = Background.image({:path, path}, fit: :cover)
+
+      background
+    end
+  end
+
+  describe "the foot of the card" do
+    # The card is 320 less its margin, padding and border, and the bar loses its own
+    # border from that.
+    test "a track that reached its end fills the bar and no more" do
+      tree = Screen.render(%{playing() | position_ms: 9_000_000})
+
+      assert %{attrs: %{width: {:px, 276}}} = filled(tree, Style.cyan())
+    end
+
+    test "a track draws the point and the end of it" do
+      texts = playing() |> Screen.render() |> Tree.texts()
+
+      assert "8:32" in texts
+      assert "21:24" in texts
+    end
+
+    test "a live stream draws the time and no bar" do
+      tree = Screen.render(%{playing() | live?: true, duration_ms: nil})
+
+      assert "8:32" in Tree.texts(tree)
+      refute filled(tree, Style.cyan())
+    end
+
+    test "the level takes the place of the times while a person sets it" do
+      tree = Screen.render(%{playing() | volume_percent: 40})
+
+      assert "40%" in Tree.texts(tree)
+      refute "8:32" in Tree.texts(tree)
+      assert filled(tree, Style.amber())
+      refute filled(tree, Style.cyan())
+    end
+
+    defp filled(tree, colour), do: Tree.find_by(tree, &(&1.attrs[:background] == colour))
+  end
+
   # **A mark that is there at all is the signal**, and the colour says which fault. See
   # `PiFi.Screen.Network`.
   # **A mark that is there at all is the signal.** Which colour belongs to which fault
@@ -160,9 +292,7 @@ defmodule PiFi.Peripheral.PiTft.ScreenTest do
       assert stopped.network == :lan
     end
 
-    # **The idle layout holds no status row**, so it draws its own corner. A device on
-    # the mains holds no gauge and it can still hold a router that is off, so that row
-    # must draw for one.
+    # A device on the mains has no gauge, and its router can still be off.
     test "the idle screen of a device with no gauge still draws the mark" do
       view = %{
         Screen.new()
@@ -380,12 +510,28 @@ defmodule PiFi.Peripheral.PiTft.ScreenTest do
       assert chip(playing) == chip(%{playing | title: "Black Sheep", subtitle: "RNZ"})
     end
 
+    # The card names the device in that moment, and there is no state to add to it.
+    test "a device that plays nothing draws no chip" do
+      assert Tree.texts(Screen.render(%{Screen.new() | device_name: "Kitchen"})) == ["Kitchen"]
+    end
+
     defp chip(view) do
       Tree.find_by(
         Screen.render(view),
         &(&1.attrs[:background] == Style.state_colour(view.state))
       )
     end
+  end
+
+  defp playing do
+    %{
+      Screen.new()
+      | state: :playing,
+        title: "The Detail",
+        subtitle: "RNZ",
+        position_ms: 512_000,
+        duration_ms: 1_284_000
+    }
   end
 
   # Emerge refuses a runtime path by its extension, so the file carries the name that

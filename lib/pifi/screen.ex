@@ -3,9 +3,9 @@ defmodule PiFi.Screen do
   The parts that the screens of this device draw with.
 
   A peripheral owns its layout. `PiFi.Peripheral.PiTft.Screen` draws 320 by 240
-  pixels and `PiFi.Peripheral.PirateAudio.Screen` draws 240 by 240, and the two
-  therefore put things in different places. That is the rule that `PiFi.Peripheral`
-  names, and this library does not take it away.
+  pixels and `PiFi.Peripheral.PirateAudio.Screen` draws 240 by 240. Both put the
+  artwork behind a card, and each one still picks its own sizes and its own words. That
+  is the rule that `PiFi.Peripheral` names, and this library does not take it away.
 
   **A part says what a thing looks like, and a layout says where it sits.** The shape
   of a battery, the two rectangles of a bar and the black band under a mark all read

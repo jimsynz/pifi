@@ -7,10 +7,15 @@ defmodule PiFi.Peripheral.PiTft.Screen do
   `:player` topic, and it returns a tree. It talks to no hardware and it runs no
   process, so a test draws it to a PNG and a person looks at the file.
 
-  The layout is deliberately plain. A person reads this screen from a chair, across
-  a room, so the title takes the largest text that fits two lines, in the display face
-  of the product. See `PiFi.Screen.Style` for the colours, the type and the edges that
-  every part of this screen takes.
+  **The artwork fills the screen, and a card across the foot carries the words.** You
+  read this screen from a chair, across a room. An earlier version drew the cover as a
+  thumbnail of 118 pixels beside the title. That was fine on a bench, and from across
+  the room nobody could make the cover out.
+
+  `PiFi.Peripheral.PirateAudio.Screen` draws the same layout on a square glass, and its
+  moduledoc says why the card is flat and near opaque. The idle screen is this layout as
+  well, with the splash in the place of the cover. See `PiFi.Screen.Style` for the
+  colours, the type and the edges that every part of this screen takes.
 
   A level of the menu comes from `PiFi.DeviceUi`, which owns the list and the selected
   index. This module draws the rows of it that fit.
@@ -36,6 +41,18 @@ defmodule PiFi.Peripheral.PiTft.Screen do
   @menu_rows 6
   @menu_rows_with_subtitles 4
 
+  # The card stands this far from the edge of the glass, and the offset shadow falls into
+  # that space.
+  @card_margin 8
+
+  # The space between the border of the card and the words inside it.
+  @card_padding 10
+
+  # What Emerge gives one line of the title and one of the subtitle, in pixels. A change
+  # of either font size needs a new measurement.
+  @title_line 22
+  @subtitle_line 20
+
   @typedoc """
   What the screen draws.
 
@@ -44,7 +61,7 @@ defmodule PiFi.Peripheral.PiTft.Screen do
 
   `device_name` is that name, and `splash_path` is the disk path of the picture that a
   person chose for that moment, or `nil` for a device with none. A device with a
-  picture draws it over the whole screen, and the name sits in a band at the foot of
+  picture draws it over the whole screen, and the name sits in a card at the foot of
   it. See `PiFi.Device.Identity`.
 
   `artwork_path` is the disk path of a thumbnail image, or `nil` for no artwork.
@@ -140,18 +157,10 @@ defmodule PiFi.Peripheral.PiTft.Screen do
   @spec render(view()) :: Emerge.tree()
   def render(%{menu: %{} = menu} = view), do: menu(view, menu)
 
-  def render(%{state: :stopped, splash_path: path} = view) when is_binary(path), do: splash(view)
-
   def render(view) do
-    column(
-      [
-        width(px(@width)),
-        height(px(@height)),
-        padding(16),
-        spacing(10),
-        Background.color(Style.ground())
-      ],
-      [status_row(view), body(view), progress(view)]
+    el(
+      [width(px(@width)), height(px(@height)), field(view)],
+      column([width(fill()), height(fill())], [top_row(view), spacer(), panel(view)])
     )
   end
 
@@ -272,87 +281,69 @@ defmodule PiFi.Peripheral.PiTft.Screen do
   defp mark_colour(false), do: Style.ink_dim()
 
   @doc """
-  What a person reads at the top of the screen.
+  The word in the chip at the head of the screen.
 
   A live stream says so, because a duration cannot say it and a person wants to
   know that there is nothing to skip.
   """
   @spec status_text(view()) :: String.t()
-  def status_text(%{state: :stopped} = view), do: view.device_name
   def status_text(%{state: :failed}), do: "Failed"
   def status_text(%{state: :buffering, percent: percent}), do: "Buffering #{percent}%"
   def status_text(%{state: :paused}), do: "Paused"
   def status_text(%{live?: true}), do: "Live"
   def status_text(_view), do: "Playing"
 
-  # **The picture fills the screen, and a band at the foot carries the name.** That is the
-  # layout of `PiFi.Peripheral.PirateAudio.Screen`, and the reason is the same one: no
-  # measurement of a picture says whether text over it reads, because the variance of
-  # the pixels hides letters and a mean says nothing about variance. A flat band
-  # flattens both, so one code path serves every picture. Read that module for why the
-  # band is flat and not a gradient.
-  defp splash(view) do
-    el(
-      [
-        width(px(@width)),
-        height(px(@height)),
-        Background.image({:path, view.splash_path}, fit: :cover)
-      ],
-      column([width(fill()), height(fill())], [
-        splash_battery(view),
-        el([width(fill()), height(fill())], none()),
-        splash_name(view)
-      ])
-    )
-  end
+  @doc """
+  The line that a person reads first.
 
-  # The status row is absent from this layout, so what the hardware says sits over the
-  # picture. **The two marks sit together at one end**, which is where the status row
-  # of a track puts them, so a person looks in one place whatever the screen shows.
+  A track gives its title. A track with none, and a device that plays nothing, say the
+  state in words instead, because an empty card tells a person nothing at all.
+  """
+  @spec headline(view()) :: String.t()
+  def headline(%{state: :stopped} = view), do: view.device_name
+  def headline(%{title: title}) when is_binary(title), do: title
+  def headline(%{state: :failed} = view), do: view.message || "Failed"
+  def headline(%{state: :buffering}), do: "Buffering"
+  def headline(_view), do: "Nothing is playing"
+
+  # **A cover is square and this glass is not**, so `:cover` cuts an eighth of it from
+  # the top and from the foot. The card hides the foot in any case, and a cover that fit
+  # the height would leave a strip of ground down each side.
   #
-  # **The row draws for a device on the mains as well**, because a device with no gauge
-  # can still stand beside a router that is off.
-  defp splash_battery(view) do
-    Row.ends([], [network(view), battery(view)], padding: {12, 10}, spacing: 8)
-  end
+  # The splash comes first, because metadata that arrives after a stop can put the cover
+  # of the old track back in the view.
+  defp field(%{state: :stopped, splash_path: path}) when is_binary(path),
+    do: Background.image({:path, path}, fit: :cover)
 
-  # **A device that no person named draws no card over the mark of the product.** The
-  # mark carries the name of the product already, so a card would write the same word
-  # twice and cut the mark in half while it did. See
-  # `PiFi.Peripheral.PirateAudio.Screen`, which draws the same card for the same reason.
-  defp splash_name(view) do
-    if view.device_name == Identity.default_name(), do: none(), else: name_card(view)
-  end
+  defp field(%{artwork_path: path}) when is_binary(path),
+    do: Background.image({:path, path}, fit: :cover)
 
-  # The card stands away from three edges of the glass, so the offset shadow has room to
-  # fall.
-  defp name_card(view) do
-    el(
-      [width(fill()), padding_each(0, 8, 8, 8)],
-      el(
-        [width(fill()), padding_xy(12, 10), Background.color(Style.panel_over_art())] ++
-          Style.edge() ++ [Style.offset()],
-        paragraph([width(fill()), Font.color(Style.ink())] ++ Style.display(20), [
-          text(view.device_name)
-        ])
-      )
+  defp field(_view), do: Background.color(Style.ground())
+
+  # The picture takes every row that the words leave.
+  defp spacer, do: el([width(fill()), height(fill())], none())
+
+  # The chip sits on the left and what the hardware says on the right. The two marks of
+  # the hardware sit bare on the picture, for the reason that `PiFi.Screen.Badge` gives.
+  defp top_row(view) do
+    Row.ends([status(view)], [network(view), battery(view)],
+      padding: {12, 10},
+      spacing: 8
     )
   end
 
-  defp status_row(view) do
-    Row.ends(
-      [
-        Badge.render(
-          el(
-            Style.display(12) ++ [Font.color(Style.ground())],
-            text(String.upcase(status_text(view)))
-          ),
-          fill: Style.state_colour(view.state),
-          padding: {7, 2}
-        )
-      ],
-      [network(view), battery(view)],
-      spacing: 8
+  # **A device that plays nothing draws no chip.** The card or the mark of the product
+  # names the device in that moment, and there is no state to add to it.
+  defp status(%{state: :stopped}), do: none()
+
+  defp status(view) do
+    Badge.render(
+      el(
+        Style.display(12) ++ [Font.color(Style.ground())],
+        text(String.upcase(status_text(view)))
+      ),
+      fill: Style.state_colour(view.state),
+      padding: {7, 2}
     )
   end
 
@@ -374,30 +365,37 @@ defmodule PiFi.Peripheral.PiTft.Screen do
     el([center_y()], Battery.render(view.battery_percent, view.low_battery?))
   end
 
-  # The body takes the space that the status row and the progress bar leave, so the
-  # bar sits at the foot of the screen and does not follow a title of one line.
-  # Artwork sits on the left, and the title and subtitle sit on the right.
-  defp body(view) do
-    row([width(fill()), height(fill()), spacing(10)], [
-      artwork(view),
-      column([width(fill()), height(fill()), spacing(6)], [title(view), subtitle(view)])
-    ])
+  # **A device that no person named draws no card over the mark of the product.** The
+  # mark carries the name of the product already, so a card would write the same word
+  # twice and cut the mark in half while it did. See
+  # `PiFi.Peripheral.PirateAudio.Screen`, which leaves it out for the same reason.
+  defp panel(%{state: :stopped, splash_path: path} = view) when is_binary(path) do
+    if view.device_name == Identity.default_name(), do: none(), else: card(view)
   end
 
-  # The artwork is a square thumbnail, 118 pixels on each side, in a frame of ink with
-  # the offset shadow of the product. **A cover is a picture of anything at all**, and
-  # the frame is what keeps a pale one from bleeding into the ground of the screen.
-  #
-  # A track that has no artwork shows nothing in that place, and the text takes the
-  # full width.
-  defp artwork(%{artwork_path: nil}), do: none()
+  defp panel(view), do: card(view)
 
-  defp artwork(%{artwork_path: path}) do
-    image(
-      [width(px(118)), height(px(118)), image_fit(:cover)] ++
-        Style.edge() ++ [Style.offset()],
-      {:path, path}
+  # The card stands away from three edges of the glass, so the offset shadow has room to
+  # fall.
+  defp card(view) do
+    el(
+      [width(fill()), padding_each(0, @card_margin, @card_margin, @card_margin)],
+      column(
+        [
+          width(fill()),
+          padding(@card_padding),
+          spacing(5),
+          Background.color(Style.panel_over_art())
+        ] ++ Style.edge() ++ [Style.offset()],
+        parts(view)
+      )
     )
+  end
+
+  # Emerge puts the spacing of a column around an empty child too, so a card that kept
+  # the parts it has no words for would show a gap at the foot.
+  defp parts(view) do
+    Enum.reject([title(view), subtitle(view), progress(view)], &(&1 == none()))
   end
 
   # `paragraph/2` wraps, and `el/2` with `text/1` does not. A title of a podcast
@@ -405,25 +403,40 @@ defmodule PiFi.Peripheral.PiTft.Screen do
   # **A title keeps the case that the track gave it, and a label is in capitals.** The
   # display face is wide, and a capital of it is wider still: `Superheavy,
   # Supercritical` in capitals at this size runs off the glass, where the same words in
-  # the case of the track fit the column. Capitals are for `PLAYING` and `VOLUME`,
+  # the case of the track fit the card. Capitals are for `PLAYING` and `VOLUME`,
   # which this module writes and which are short by rule.
-  defp title(%{title: nil} = view) do
-    paragraph(
-      [width(fill()), Font.color(Style.ink_dim())] ++ Style.display(18),
-      [text(view.message || "Nothing is playing")]
+  defp title(view) do
+    at_most(
+      title_lines(view) * @title_line,
+      paragraph([width(fill()), Font.color(Style.ink())] ++ Style.display(20), [
+        text(headline(view))
+      ])
     )
   end
 
-  defp title(view) do
-    paragraph([width(fill()), Font.color(Style.ink())] ++ Style.display(20), [text(view.title)])
-  end
+  # A fault with no track puts its reason here, and the end of a reason is often the
+  # useful part. Six lines is the most that fits under the chip with the volume showing.
+  defp title_lines(%{title: nil}), do: 6
+  defp title_lines(_view), do: 2
 
+  defp subtitle(%{state: :stopped}), do: none()
   defp subtitle(%{subtitle: nil}), do: none()
 
   defp subtitle(view) do
-    paragraph([width(fill()), Font.size(16), Font.color(Style.ink_dim())], [
-      text(view.subtitle)
-    ])
+    at_most(
+      @subtitle_line,
+      paragraph([width(fill()), Font.size(16), Font.color(Style.ink_dim())], [
+        text(view.subtitle)
+      ])
+    )
+  end
+
+  # **The card grows up from the foot, so its words need a limit.** The title of a
+  # podcast episode can run to six lines, and with no limit it hid the artwork and pushed
+  # the bar off the glass. Emerge cuts what falls outside a bounded height. It has no
+  # ellipsis, so the text stops at the end of a line.
+  defp at_most(pixels, words) do
+    el([width(fill()), height(min(px(pixels), shrink()))], words)
   end
 
   # **The times sit with the bar and not in the row at the head.** The bar says how much
@@ -467,14 +480,14 @@ defmodule PiFi.Peripheral.PiTft.Screen do
     el(Style.display(12) ++ [Font.color(Style.ink_dim())], text(words))
   end
 
-  # The bar sits inside the padding of the body, so it is that much narrower than the
-  # glass. `PiFi.Screen.Bar` draws the two rectangles and it sets the least width of the
-  # part that is full.
+  # The bar sits inside the padding and the border of the card, and the card inside the
+  # margin of the glass, so it is that much narrower than the glass. `PiFi.Screen.Bar`
+  # draws the two rectangles and it sets the least width of the part that is full.
   defp bar(part, colour) do
     Bar.render(part,
-      width: @width - 32,
+      width: @width - 2 * (@card_margin + @card_padding + 2),
       height: 9,
-      track: Style.panel(),
+      track: Style.ground(),
       fill: colour
     )
   end

@@ -16,8 +16,8 @@ defmodule PiFi.Peripheral.PirateAudio.Screen do
   A colour that a picture gives cannot be trusted here, and this is the part that reads
   wrong at first. `PiFi.Artwork.Accent` gives the colour that a picture has **most**
   of, and over that same picture it is therefore the colour most likely to disappear.
-  The accent belongs on the slate of the web page and of the PiTFT, where it has a known
-  background. It has none here.
+  The accent belongs on the slate of the web page, where it has a known background. It
+  has none here.
 
   **A measurement of the picture cannot be trusted either.** The mean lightness of the
   place where the words go says nothing about the variance of it, and it is the variance
