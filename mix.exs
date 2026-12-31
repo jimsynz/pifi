@@ -216,7 +216,7 @@ defmodule PiFi.MixProject do
       {:ex_doc, "~> 0.40", only: [:dev, :test], targets: :host},
       {:phx_install, "~> 0.1", only: [:dev], targets: :host},
       {:sobelow, "~> 0.20", only: [:dev, :test], targets: :host},
-      {:tailwind, "~> 0.3", runtime: Mix.env() == :dev}
+      {:tailwind, "~> 0.5", runtime: Mix.env() == :dev}
     ]
   end
 
